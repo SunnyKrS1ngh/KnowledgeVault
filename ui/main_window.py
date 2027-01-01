@@ -36,6 +36,7 @@ from app.config import AppConfig, ConfigManager
 from app.constants import APP_NAME, APP_VERSION, STATUS_INBOX, STATUS_ORGANISED
 from capture.file_capture import CaptureService
 from organisation.organiser import OrganisationService
+from services.ai_provider import AiService, OllamaProvider
 from services.hotkey_service import GlobalHotkeyManager
 from services.logging_service import get_logger
 from services.startup_service import is_startup_enabled, set_startup_enabled
@@ -202,6 +203,24 @@ class SettingsView(QWidget):
 
         layout.addWidget(hotkey_box)
 
+        # AI box (Phase 4)
+        ai_box = QFrame()
+        ai_box.setFrameShape(QFrame.Shape.StyledPanel)
+        ai = QVBoxLayout(ai_box)
+        ai.setSpacing(8)
+        ai.addWidget(QLabel("Local AI (optional, Phase 4):"))
+        self.ai_enabled_cb = QCheckBox("Enable local AI features (Ollama)")
+        self.ai_enabled_cb.setChecked(self._config.ai_enabled)
+        ai.addWidget(self.ai_enabled_cb)
+        ai.addWidget(QLabel("Ollama URL:"))
+        self.ollama_url_edit = QLineEdit(self._config.ollama_url)
+        ai.addWidget(self.ollama_url_edit)
+        ai.addWidget(QLabel("Ollama model (generation):"))
+        self.ollama_model_edit = QLineEdit(self._config.ollama_model)
+        ai.addWidget(self.ollama_model_edit)
+        ai.addWidget(QLabel("No cloud API required. If Ollama is not running, AI actions will show a friendly error."))
+        layout.addWidget(ai_box)
+
         # Categories box
         cat_box = QFrame()
         cat_box.setFrameShape(QFrame.Shape.StyledPanel)
@@ -244,6 +263,9 @@ class SettingsView(QWidget):
             "launch_at_startup": self.launch_startup_cb.isChecked(),
             "global_hotkey_enabled": self.hotkey_enabled_cb.isChecked(),
             "global_hotkey": hotkey,
+            "ai_enabled": self.ai_enabled_cb.isChecked(),
+            "ollama_url": self.ollama_url_edit.text().strip() or "http://localhost:11434",
+            "ollama_model": self.ollama_model_edit.text().strip() or "llama3.2:3b",
         }
         self.app_settings_changed.emit(payload)
 
@@ -255,6 +277,9 @@ class SettingsView(QWidget):
         self.launch_startup_cb.setChecked(config.launch_at_startup)
         self.hotkey_enabled_cb.setChecked(config.global_hotkey_enabled)
         self.hotkey_edit.setText(config.global_hotkey)
+        self.ai_enabled_cb.setChecked(config.ai_enabled)
+        self.ollama_url_edit.setText(config.ollama_url)
+        self.ollama_model_edit.setText(config.ollama_model)
 
 
 class MainWindow(QMainWindow):
@@ -268,6 +293,7 @@ class MainWindow(QMainWindow):
         capture_service: CaptureService,
         category_repo: CategoryRepository,
         organisation_service: OrganisationService,
+        ai_service: AiService | None = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -278,6 +304,7 @@ class MainWindow(QMainWindow):
         self.capture_service = capture_service
         self.category_repo = category_repo
         self.organisation_service = organisation_service
+        self.ai_service = ai_service or AiService()
         self._quitting = False
         self.hotkey_manager = GlobalHotkeyManager(self.capture_clipboard_from_background)
 
@@ -377,6 +404,8 @@ class MainWindow(QMainWindow):
         self.inbox_view.delete_items_requested.connect(self._handle_delete_items)
         self.inbox_view.save_item_requested.connect(self._handle_save_item)
         self.inbox_view.organise_requested.connect(self._handle_organise)
+        self.inbox_view.preview.summary_requested.connect(self._handle_summary_requested)
+        self.inbox_view.preview.tags_requested.connect(self._handle_tags_requested)
 
         self.settings_view.data_dir_changed.connect(self._handle_data_dir_change)
         self.settings_view.manage_categories_requested.connect(self._open_category_manager)
@@ -630,12 +659,59 @@ class MainWindow(QMainWindow):
                 log.exception("Failed to update startup setting")
                 QMessageBox.warning(self, "Startup setting", f"Could not update Windows startup setting:\n{e}")
 
+            # Reconfigure AI provider
+            from services.ai_provider import NullTextProvider
+            if self.config.ai_enabled:
+                self.ai_service.set_provider(OllamaProvider(self.config.ollama_url, self.config.ollama_model))
+            else:
+                self.ai_service.set_provider(NullTextProvider())
+
             self._apply_runtime_settings(startup=False)
             self.settings_view.sync_from_config(self.config)
             self._notify("Settings applied", "Desktop settings were saved.")
         except Exception as e:
             log.exception("Failed to apply settings")
             QMessageBox.critical(self, "Settings error", f"Could not save settings:\n{e}")
+
+    def _handle_summary_requested(self, item_id: str) -> None:
+        item = self.repo.get(item_id)
+        if item is None:
+            return
+        if not self.config.ai_enabled:
+            QMessageBox.information(self, "AI disabled", "Enable local AI in Settings (Phase 4) to generate summaries.")
+            return
+        self.statusBar().showMessage("Generating summary with local AI...")
+        QApplication.processEvents()
+        result = self.ai_service.summarize(item.title, item.original_content)
+        if not result.ok:
+            QMessageBox.warning(self, "Summary failed", result.error)
+            return
+        path_str = item.knowledge_path or item.inbox_path
+        if not path_str:
+            QMessageBox.warning(self, "Summary failed", "Item has no note file.")
+            return
+        try:
+            from storage.markdown_storage import now_iso
+            self.capture_service.md_store.upsert_ai_summary(Path(path_str), result.value, updated_at=now_iso())
+            self._notify("Summary saved", "AI summary was added to the note. Original content preserved.")
+        except Exception as e:
+            log.exception("Failed to save summary")
+            QMessageBox.critical(self, "Summary failed", f"Could not save summary:\n{e}")
+
+    def _handle_tags_requested(self, item_id: str) -> None:
+        item = self.repo.get(item_id)
+        if item is None:
+            return
+        if not self.config.ai_enabled:
+            QMessageBox.information(self, "AI disabled", "Enable local AI in Settings (Phase 4) to suggest tags.")
+            return
+        self.statusBar().showMessage("Suggesting tags with local AI...")
+        QApplication.processEvents()
+        result = self.ai_service.suggest_tags(item.title, item.original_content)
+        if not result.ok:
+            QMessageBox.warning(self, "Tag suggestion failed", result.error)
+            return
+        QMessageBox.information(self, "Suggested tags", f"Suggested tags:\n\n{result.value}\n\n(You can apply these manually during organisation.)")
 
     def _handle_organise(self, item_ids: list) -> None:
         # Gather selected inbox items.

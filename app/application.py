@@ -10,6 +10,7 @@ from app.config import ConfigManager
 from app.constants import APP_NAME
 from capture.file_capture import CaptureService
 from organisation.organiser import OrganisationService
+from services.ai_provider import AiService, OllamaProvider
 from services.logging_service import setup_logging, get_logger
 from storage.category_repository import CategoryRepository
 from storage.database import Database
@@ -52,6 +53,10 @@ def create_application(argv: list[str] | None = None) -> tuple[QApplication, Mai
         md_store=md_store,
     )
 
+    ai_service = AiService()
+    if config.ai_enabled:
+        ai_service.set_provider(OllamaProvider(config.ollama_url, config.ollama_model))
+
     window = MainWindow(
         config=config,
         config_manager=config_manager,
@@ -60,6 +65,7 @@ def create_application(argv: list[str] | None = None) -> tuple[QApplication, Mai
         capture_service=capture_service,
         category_repo=category_repo,
         organisation_service=organisation_service,
+        ai_service=ai_service,
     )
     return app, window
 

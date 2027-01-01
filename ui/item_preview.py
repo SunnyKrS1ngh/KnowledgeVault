@@ -23,6 +23,8 @@ from storage.models import Item
 
 class ItemPreview(QWidget):
     save_requested = Signal(str, str, str)  # item_id, title, content
+    summary_requested = Signal(str)  # item_id
+    tags_requested = Signal(str)     # item_id
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -70,6 +72,14 @@ class ItemPreview(QWidget):
         layout.addWidget(self.content_edit, 1)
 
         btn_row = QHBoxLayout()
+        self.summary_btn = QPushButton("Generate Summary (AI)")
+        self.summary_btn.setToolTip("Generate an AI summary using the configured local AI provider (Phase 4). Original content is preserved.")
+        self.summary_btn.clicked.connect(self._on_summary)
+        self.tags_btn = QPushButton("Suggest Tags (AI)")
+        self.tags_btn.setToolTip("Suggest tags using the configured local AI provider (Phase 4).")
+        self.tags_btn.clicked.connect(self._on_tags)
+        btn_row.addWidget(self.summary_btn)
+        btn_row.addWidget(self.tags_btn)
         btn_row.addStretch(1)
         self.save_btn = QPushButton("Save Changes")
         self.save_btn.clicked.connect(self._on_save)
@@ -108,6 +118,8 @@ class ItemPreview(QWidget):
             self.status_label.setText("-")
             self.source_label.setText("-")
             self.save_btn.setEnabled(False)
+            self.summary_btn.setEnabled(False)
+            self.tags_btn.setEnabled(False)
             self._dirty = False
         else:
             self.title_edit.setEnabled(True)
@@ -120,6 +132,8 @@ class ItemPreview(QWidget):
             self.source_label.setText(item.source_filename or "(captured text)")
             self._dirty = False
             self.save_btn.setEnabled(False)
+            self.summary_btn.setEnabled(True)
+            self.tags_btn.setEnabled(True)
         self.title_edit.blockSignals(False)
         self.content_edit.blockSignals(False)
 
@@ -145,6 +159,14 @@ class ItemPreview(QWidget):
             return
         content = self.content_edit.toPlainText()
         self.save_requested.emit(self._current_item.id, title, content)
+
+    def _on_summary(self) -> None:
+        if self._current_item is not None:
+            self.summary_requested.emit(self._current_item.id)
+
+    def _on_tags(self) -> None:
+        if self._current_item is not None:
+            self.tags_requested.emit(self._current_item.id)
 
     def mark_saved(self, item: Item) -> None:
         # Refresh with the saved item.

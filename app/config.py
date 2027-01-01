@@ -42,6 +42,11 @@ class AppConfig:
     launch_at_startup: bool = False
     global_hotkey_enabled: bool = False
     global_hotkey: str = "Ctrl+Shift+K"
+    # Phase 4 (optional, local-first)
+    ai_enabled: bool = False
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:3b"
+    semantic_matching_enabled: bool = True
 
     @classmethod
     def default(cls) -> "AppConfig":
@@ -85,6 +90,10 @@ class ConfigManager:
             launch_at_startup=bool(raw.get("launch_at_startup", defaults.launch_at_startup)),
             global_hotkey_enabled=bool(raw.get("global_hotkey_enabled", defaults.global_hotkey_enabled)),
             global_hotkey=str(raw.get("global_hotkey", defaults.global_hotkey) or defaults.global_hotkey),
+            ai_enabled=bool(raw.get("ai_enabled", defaults.ai_enabled)),
+            ollama_url=str(raw.get("ollama_url", defaults.ollama_url) or defaults.ollama_url),
+            ollama_model=str(raw.get("ollama_model", defaults.ollama_model) or defaults.ollama_model),
+            semantic_matching_enabled=bool(raw.get("semantic_matching_enabled", defaults.semantic_matching_enabled)),
         )
         # Ensure any new keys are persisted.
         self.save(cfg)

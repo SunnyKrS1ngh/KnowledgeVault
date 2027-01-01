@@ -58,9 +58,21 @@ class OrganisationService:
 
     def suggest_for_items(self, items: list[Item]) -> list[ClassificationSuggestion]:
         categories = self.category_repo.list_all()
+        # Existing organised items for related-note suggestions (offline).
+        try:
+            organised = self.item_repo.list_by_status(STATUS_ORGANISED)
+        except Exception:
+            organised = []
         suggestions: list[ClassificationSuggestion] = []
         for item in items:
-            suggestions.append(self.classifier.classify_item(item, categories))
+            suggestion = self.classifier.classify_item(item, categories)
+            if suggestion.is_fallback or suggestion.confidence_label == "low":
+                suggestion.suggested_new_topic = self.classifier.suggest_new_topic_name(item)
+            try:
+                suggestion.related_item_ids = self.classifier.find_related_items(item, organised)
+            except Exception:
+                suggestion.related_item_ids = []
+            suggestions.append(suggestion)
         return suggestions
 
     def apply_approved(self, suggestions: list[ApprovedOrganisation]) -> list[OrganisationResult]:

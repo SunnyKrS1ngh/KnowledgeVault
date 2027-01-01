@@ -23,3 +23,6 @@ class ClassificationSuggestion:
     # Resolved IDs when matched to existing categories/topics (optional)
     category_id: Optional[int] = None
     topic_id: Optional[int] = None
+    # Phase 4
+    related_item_ids: list[str] = field(default_factory=list)
+    suggested_new_topic: str = ""

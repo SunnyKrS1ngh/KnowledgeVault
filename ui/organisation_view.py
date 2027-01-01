@@ -119,9 +119,17 @@ class OrganisationDialog(QDialog):
             dest_item.setFlags(dest_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(row, 6, dest_item)
 
-            reason_item = QTableWidgetItem(s.reason)
+            reason_text = s.reason
+            extras: list[str] = []
+            if s.suggested_new_topic:
+                extras.append(f"Suggested new topic (optional): {s.suggested_new_topic}")
+            if s.related_item_ids:
+                extras.append(f"Related notes: {len(s.related_item_ids)}")
+            if extras:
+                reason_text = reason_text + " | " + " | ".join(extras)
+            reason_item = QTableWidgetItem(reason_text)
             reason_item.setFlags(reason_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            reason_item.setToolTip(s.reason)
+            reason_item.setToolTip(reason_text)
             self.table.setItem(row, 7, reason_item)
 
             # Store original suggestion values for history.

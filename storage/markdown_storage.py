@@ -356,6 +356,17 @@ class MarkdownStorage:
             return ""
         return body[m.start() :].strip("\n")
 
+    def upsert_ai_summary(self, path: Path, summary: str, *, updated_at: str) -> None:
+        """Add/replace the AI Summary section without touching original content."""
+        raw = path.read_text(encoding="utf-8")
+        meta, body = self._split_frontmatter(raw)
+        original = self._extract_original_content(body)
+        meta["updated_at"] = updated_at
+        summary_clean = summary.strip()
+        tail = f"---\n\n# AI Summary\n\n{summary_clean}" if summary_clean else ""
+        rendered = self._render_note(meta, original, tail=tail)
+        self._atomic_write_text(path, rendered)
+
     def _atomic_write_text(self, path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")

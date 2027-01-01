@@ -342,3 +342,35 @@ class HybridClassifier:
         if fallback:
             base += ". Low confidence — flagged for manual review."
         return base
+
+    def suggest_new_topic_name(self, item: Item) -> str:
+        """Heuristic new-topic suggestion (suggestion only, never auto-created)."""
+        tokens = tokenize(f"{item.title}\n{item.original_content}")
+        if not tokens:
+            return ""
+        counts = Counter(tokens)
+        top = [t for t, _ in counts.most_common(3) if len(t) > 2]
+        if not top:
+            return ""
+        name = "_".join(word.capitalize() for word in top[:2])
+        return name[:40]
+
+    def find_related_items(self, item: Item, candidates: list[Item], *, limit: int = 3) -> list[str]:
+        """Offline related-note suggestion using TF-IDF cosine similarity."""
+        if not candidates:
+            return []
+        docs = [tokenize(f"{c.title}\n{c.original_content}") for c in candidates]
+        query = tokenize(f"{item.title}\n{item.original_content}")
+        if not query:
+            return []
+        idf = self._compute_idf(docs + [query])
+        qv = self._tfidf_vector(query, idf)
+        scored: list[tuple[float, str]] = []
+        for cand, doc in zip(candidates, docs):
+            if cand.id == item.id:
+                continue
+            sv = self._cosine(qv, self._tfidf_vector(doc, idf))
+            if sv > 0.05:
+                scored.append((sv, cand.id))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item_id for _, item_id in scored[:limit]]
