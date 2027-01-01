@@ -1,0 +1,21 @@
+[project]
+name = "knowledgedrop"
+version = "0.1.0"
+description = "Local-first desktop knowledge capture and organization system"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+package = false
