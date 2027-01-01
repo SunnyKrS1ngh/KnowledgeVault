@@ -5,33 +5,40 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QStackedWidget,
     QStatusBar,
+    QStyle,
+    QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
-    QHeaderView,
-    QAbstractItemView,
 )
 
 from app.config import AppConfig, ConfigManager
 from app.constants import APP_NAME, APP_VERSION, STATUS_INBOX, STATUS_ORGANISED
 from capture.file_capture import CaptureService
 from organisation.organiser import OrganisationService
+from services.hotkey_service import GlobalHotkeyManager
 from services.logging_service import get_logger
+from services.startup_service import is_startup_enabled, set_startup_enabled
 from storage.category_repository import CategoryRepository
 from storage.database import Database
 from storage.models import Item
@@ -93,6 +100,7 @@ class PlaceholderListView(QWidget):
 class SettingsView(QWidget):
     data_dir_changed = Signal(str)
     manage_categories_requested = Signal()
+    app_settings_changed = Signal(dict)  # {minimize_to_tray,start_minimized,launch_at_startup,global_hotkey_enabled,global_hotkey}
 
     def __init__(self, config: AppConfig, config_path: Path, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -110,13 +118,13 @@ class SettingsView(QWidget):
         layout.addWidget(title)
 
         desc = QLabel(
-            "Configure where KnowledgeDrop stores your inbox, knowledge base, attachments, and database. "
-            "Changes apply after restart (Phase 1 keeps this simple and safe)."
+            "Configure storage and desktop behavior. Most settings apply immediately; data directory changes require restart."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet("color: #5f6f7f;")
         layout.addWidget(desc)
 
+        # Data dir box
         box = QFrame()
         box.setFrameShape(QFrame.Shape.StyledPanel)
         form = QVBoxLayout(box)
@@ -138,13 +146,63 @@ class SettingsView(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
-        save = QPushButton("Save Settings")
-        save.clicked.connect(self._save)
+        save = QPushButton("Save Data Directory")
+        save.clicked.connect(self._save_data_dir)
         btn_row.addWidget(save)
         form.addLayout(btn_row)
-
         layout.addWidget(box)
 
+        # Desktop behavior box
+        behavior = QFrame()
+        behavior.setFrameShape(QFrame.Shape.StyledPanel)
+        b = QVBoxLayout(behavior)
+        b.setSpacing(8)
+        b.addWidget(QLabel("Desktop behavior:"))
+
+        self.minimize_to_tray_cb = QCheckBox("Minimize to system tray when window is closed")
+        self.minimize_to_tray_cb.setChecked(self._config.minimize_to_tray)
+        b.addWidget(self.minimize_to_tray_cb)
+
+        self.start_minimized_cb = QCheckBox("Start minimized to tray")
+        self.start_minimized_cb.setChecked(self._config.start_minimized)
+        b.addWidget(self.start_minimized_cb)
+
+        self.launch_startup_cb = QCheckBox("Launch KnowledgeDrop at Windows sign-in (current user)")
+        self.launch_startup_cb.setChecked(self._config.launch_at_startup)
+        b.addWidget(self.launch_startup_cb)
+
+        layout.addWidget(behavior)
+
+        # Hotkey box
+        hotkey_box = QFrame()
+        hotkey_box.setFrameShape(QFrame.Shape.StyledPanel)
+        h = QVBoxLayout(hotkey_box)
+        h.setSpacing(8)
+        h.addWidget(QLabel("Global clipboard capture shortcut (Windows):"))
+
+        self.hotkey_enabled_cb = QCheckBox("Enable global hotkey")
+        self.hotkey_enabled_cb.setChecked(self._config.global_hotkey_enabled)
+        h.addWidget(self.hotkey_enabled_cb)
+
+        hotkey_row = QHBoxLayout()
+        hotkey_row.addWidget(QLabel("Hotkey:"))
+        self.hotkey_edit = QLineEdit(self._config.global_hotkey)
+        self.hotkey_edit.setPlaceholderText("Example: Ctrl+Shift+K")
+        hotkey_row.addWidget(self.hotkey_edit, 1)
+        h.addLayout(hotkey_row)
+
+        h.addWidget(QLabel("When pressed, KnowledgeDrop captures current clipboard text into the Inbox and shows a notification."))
+
+        apply_row = QHBoxLayout()
+        apply_row.addStretch(1)
+        apply_btn = QPushButton("Apply Desktop Settings")
+        apply_btn.clicked.connect(self._apply_app_settings)
+        apply_row.addWidget(apply_btn)
+        h.addLayout(apply_row)
+
+        layout.addWidget(hotkey_box)
+
+        # Categories box
         cat_box = QFrame()
         cat_box.setFrameShape(QFrame.Shape.StyledPanel)
         cat_layout = QHBoxLayout(cat_box)
@@ -157,8 +215,8 @@ class SettingsView(QWidget):
 
         note = QLabel(
             "Notes:\n"
-            "• The global capture shortcut, tray behavior, and AI features are planned for later phases.\n"
-            "• Your original captured content is preserved in Markdown files inside the data directory."
+            "• The global hotkey is optional and can be disabled if it conflicts with another app.\n"
+            "• Original captured content is preserved in Markdown files inside the data directory."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #5f6f7f; padding-top: 8px;")
@@ -171,12 +229,32 @@ class SettingsView(QWidget):
         if chosen:
             self.data_dir_edit.setText(chosen)
 
-    def _save(self) -> None:
+    def _save_data_dir(self) -> None:
         new_dir = self.data_dir_edit.text().strip()
         if not new_dir:
             QMessageBox.warning(self, "Invalid path", "Data directory cannot be empty.")
             return
         self.data_dir_changed.emit(new_dir)
+
+    def _apply_app_settings(self) -> None:
+        hotkey = self.hotkey_edit.text().strip() or "Ctrl+Shift+K"
+        payload = {
+            "minimize_to_tray": self.minimize_to_tray_cb.isChecked(),
+            "start_minimized": self.start_minimized_cb.isChecked(),
+            "launch_at_startup": self.launch_startup_cb.isChecked(),
+            "global_hotkey_enabled": self.hotkey_enabled_cb.isChecked(),
+            "global_hotkey": hotkey,
+        }
+        self.app_settings_changed.emit(payload)
+
+    def sync_from_config(self, config: AppConfig) -> None:
+        self._config = config
+        self.data_dir_edit.setText(config.data_dir)
+        self.minimize_to_tray_cb.setChecked(config.minimize_to_tray)
+        self.start_minimized_cb.setChecked(config.start_minimized)
+        self.launch_startup_cb.setChecked(config.launch_at_startup)
+        self.hotkey_enabled_cb.setChecked(config.global_hotkey_enabled)
+        self.hotkey_edit.setText(config.global_hotkey)
 
 
 class MainWindow(QMainWindow):
@@ -200,11 +278,15 @@ class MainWindow(QMainWindow):
         self.capture_service = capture_service
         self.category_repo = category_repo
         self.organisation_service = organisation_service
+        self._quitting = False
+        self.hotkey_manager = GlobalHotkeyManager(self.capture_clipboard_from_background)
 
         self.setWindowTitle(f"{APP_NAME}")
         self.resize(1280, 800)
         self._build_ui()
         self._wire_signals()
+        self._setup_tray()
+        self._apply_runtime_settings(startup=False)
         self.refresh_all()
 
     def _build_ui(self) -> None:
@@ -298,6 +380,7 @@ class MainWindow(QMainWindow):
 
         self.settings_view.data_dir_changed.connect(self._handle_data_dir_change)
         self.settings_view.manage_categories_requested.connect(self._open_category_manager)
+        self.settings_view.app_settings_changed.connect(self._handle_app_settings_changed)
 
     def _on_nav_changed(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -339,6 +422,108 @@ class MainWindow(QMainWindow):
         except Exception as e:
             log.exception("Failed to refresh recent view")
             self.statusBar().showMessage(f"Failed to load recent items: {e}")
+
+    # ---- tray / hotkey / runtime behavior ----
+    def _setup_tray(self) -> None:
+        self.tray_icon = QSystemTrayIcon(self)
+        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogInfoView)
+        self.tray_icon.setIcon(icon)
+        self.setWindowIcon(icon)
+        self.tray_icon.setToolTip(APP_NAME)
+
+        menu = QMenu(self)
+        self.show_hide_action = menu.addAction("Show/Hide")
+        self.show_hide_action.triggered.connect(self.toggle_window_visibility)
+        capture_action = menu.addAction("Capture Clipboard Now")
+        capture_action.triggered.connect(self.capture_clipboard_from_background)
+        menu.addSeparator()
+        quit_action = menu.addAction("Quit")
+        quit_action.triggered.connect(self.quit_app)
+        self.tray_icon.setContextMenu(menu)
+        self.tray_icon.activated.connect(self._on_tray_activated)
+
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.show()
+        else:
+            log.warning("System tray is not available; tray icon not shown.")
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_window_visibility()
+
+    def toggle_window_visibility(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.show()
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized | Qt.WindowState.WindowActive)
+            self.raise_()
+            self.activateWindow()
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        try:
+            self.hotkey_manager.unregister()
+        except Exception:
+            pass
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+        else:
+            self.close()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        tray_available = hasattr(self, "tray_icon") and self.tray_icon is not None and QSystemTrayIcon.isSystemTrayAvailable()
+        if self._quitting or not self.config.minimize_to_tray or not tray_available:
+            try:
+                self.hotkey_manager.unregister()
+            except Exception:
+                pass
+            super().closeEvent(event)
+            return
+        event.ignore()
+        self.hide()
+        self._notify("KnowledgeDrop is still running", "The app was minimized to the tray. Use the tray icon to restore or quit.")
+
+    def _notify(self, title: str, message: str, error: bool = False) -> None:
+        if hasattr(self, "tray_icon") and self.tray_icon is not None and self.tray_icon.isVisible():
+            icon = QSystemTrayIcon.MessageIcon.Critical if error else QSystemTrayIcon.MessageIcon.Information
+            self.tray_icon.showMessage(title, message, icon, 4000)
+        self.statusBar().showMessage(message, 5000)
+
+    def _apply_runtime_settings(self, startup: bool) -> None:
+        # Global hotkey
+        if self.config.global_hotkey_enabled:
+            ok, msg = self.hotkey_manager.register(self.config.global_hotkey)
+            if ok:
+                self.statusBar().showMessage(f"Global hotkey active: {self.config.global_hotkey}", 4000)
+            else:
+                self._notify("Global hotkey not active", msg, error=True)
+        else:
+            self.hotkey_manager.unregister()
+
+        # Startup (only apply when user changes settings / explicit startup pass)
+        if startup:
+            try:
+                set_startup_enabled(self.config.launch_at_startup)
+            except Exception as e:
+                log.exception("Failed to apply startup setting")
+                self._notify("Startup setting failed", str(e), error=True)
+
+    def capture_clipboard_from_background(self) -> None:
+        """Capture clipboard text (used by tray action and global hotkey)."""
+        try:
+            clipboard = QApplication.clipboard()
+            text = clipboard.text() if clipboard is not None else ""
+            if not text or not text.strip():
+                self._notify("Nothing to capture", "Clipboard does not contain text.", error=True)
+                return
+            result = self.capture_service.capture_text(text)
+            self.refresh_inbox(select_id=result.item.id)
+            self._notify("Captured to Inbox", f"Saved: {result.item.title}")
+        except Exception as e:
+            log.exception("Clipboard capture failed")
+            self._notify("Capture failed", str(e), error=True)
 
     # ---- handlers ----
     def _handle_capture_text(self, title: str, content: str) -> None:
@@ -434,6 +619,23 @@ class MainWindow(QMainWindow):
         except Exception as e:
             log.exception("Failed to open category manager")
             QMessageBox.critical(self, "Error", f"Could not open category manager:\n{e}")
+
+    def _handle_app_settings_changed(self, payload: dict) -> None:
+        try:
+            self.config = self.config_manager.update(**payload)
+            # Apply startup setting explicitly when user saves settings.
+            try:
+                set_startup_enabled(self.config.launch_at_startup)
+            except Exception as e:
+                log.exception("Failed to update startup setting")
+                QMessageBox.warning(self, "Startup setting", f"Could not update Windows startup setting:\n{e}")
+
+            self._apply_runtime_settings(startup=False)
+            self.settings_view.sync_from_config(self.config)
+            self._notify("Settings applied", "Desktop settings were saved.")
+        except Exception as e:
+            log.exception("Failed to apply settings")
+            QMessageBox.critical(self, "Settings error", f"Could not save settings:\n{e}")
 
     def _handle_organise(self, item_ids: list) -> None:
         # Gather selected inbox items.

@@ -14,7 +14,7 @@ KnowledgeDrop is a local-first Windows desktop app (PySide6) for capturing infor
 
 ## Current status
 
-Phase 1 and Phase 2 are implemented and smoke-tested. Phase 3+ are **not implemented yet**.
+Phase 1, Phase 2, and Phase 3 are implemented and smoke-tested. Phase 4+ are **not implemented yet**.
 
 ### Phase 1 (done)
 - Desktop app launches with `uv run python main.py` (PySide6, no server).
@@ -35,33 +35,38 @@ Phase 1 and Phase 2 are implemented and smoke-tested. Phase 3+ are **not impleme
   - Configurable topic descriptions/keywords come from category records.
   - Confidence labels (high/medium/low), fallback to Miscellaneous/Other, manual review flagged.
   - Not semantic understanding.
-- Organisation review dialog (`ui/organisation_view.py`):
-  - Shows suggestions per selected item (category/topic/tags/filename/confidence/destination/reason).
-  - User can edit category/topic/tags/filename before approval.
-  - Explicit confirmation before moving.
-  - No files moved on cancel.
-- Organisation service (`organisation/organiser.py`):
-  - Applies approved moves only.
-  - Moves inbox markdown note to `Knowledge/<Category>/<Topic>/<filename>.md`.
-  - Updates frontmatter (category/topic/tags/status/organised_at), preserves original content and any tail sections.
-  - Updates DB item status/knowledge_path; inserts `classification_history` record.
-  - Safe move strategy: write target first, commit DB, then remove source inbox file; rolls back target on DB failure.
+- Organisation review dialog (`ui/organisation_view.py`): editable suggestions, confidence/destination/reason shown, explicit approval before move.
+- Organisation service (`organisation/organiser.py`): approval-gated apply only; safe move (write target, commit DB, remove source; rollback target on DB failure); writes classification history.
 - Knowledge Base / Recently Organised views show organised items.
+
+### Phase 3 (done)
+- System tray icon/menu (Show/Hide, Capture Clipboard Now, Quit).
+- Minimize-to-tray on close (configurable; falls back to normal close if tray unavailable).
+- Restore from tray (click/menu).
+- Optional global clipboard-capture hotkey (Windows `RegisterHotKey` + Qt native event filter; no AutoHotkey). Configurable + enable/disable.
+- Tray notifications for capture success/failure and settings/hotkey status.
+- Optional launch-at-Windows-sign-in (HKCU Run registry, current user only).
+- Settings UI expanded for minimize-to-tray, start minimized, launch at startup, global hotkey enable + hotkey string.
+- Config schema extended (`app/config.py`) with backward-compatible load/update.
 
 ## Verified
 
-- `uv run pytest -q` => **11 passed**
-  - `tests/test_phase1_storage.py` (6 tests)
-  - `tests/test_phase2_organisation.py` (5 tests)
-- Offscreen Qt smoke tests passed for Phase 1 and Phase 2 flows (capture/edit/delete/organise, DB/file consistency, no server modules loaded).
+- `uv run pytest -q` => **15 passed**
+  - `tests/test_phase1_storage.py` (6)
+  - `tests/test_phase2_organisation.py` (5)
+  - `tests/test_phase3_settings.py` (4)
+- Offscreen Qt smoke tests passed for Phase 1/2 flows and Phase 3 clipboard-capture/settings path.
+- No browser/server modules used.
+
+**Not fully automated:** real Windows global-hotkey registration and HKCU startup registry side effects were not asserted in tests (OS integration). The hotkey callback path uses the same clipboard capture method that was smoke-tested.
 
 ## How to run
 
-`powershell
+```powershell
 uv sync --extra dev
 uv run python main.py
 uv run pytest -q
-`
+```
 
 ## Data/config paths
 
@@ -78,45 +83,36 @@ uv run pytest -q
 
 - `main.py` - entry point
 - `app/application.py` - app wiring/bootstrap
-- `app/config.py` - JSON config load/save
+- `app/config.py` - JSON config load/save/update
 - `app/constants.py` - constants/status/content types
-- `ui/main_window.py` - main window + navigation + handlers
+- `ui/main_window.py` - main window + tray + hotkey wiring + settings handlers
 - `ui/inbox_view.py` - inbox list/drag-drop/actions
 - `ui/item_preview.py` - preview/edit panel
 - `ui/organisation_view.py` - organisation review/approval dialog
 - `ui/category_manager.py` - category/topic manager dialog
 - `capture/file_capture.py` - capture/update/delete orchestration
-- `classification/models.py` - suggestion model
 - `classification/classifier.py` - hybrid keyword+TF-IDF classifier
 - `organisation/organiser.py` - suggestion/apply-move service
 - `storage/database.py` - SQLite schema/init/migrations
-- `storage/models.py` - dataclasses
 - `storage/repository.py` - item DB CRUD
 - `storage/category_repository.py` - category/topic CRUD + defaults
 - `storage/markdown_storage.py` - markdown/attachment filesystem operations
+- `services/hotkey_service.py` - Windows global hotkey (RegisterHotKey)
+- `services/startup_service.py` - Windows HKCU startup setting
 - `services/logging_service.py` - logging setup
 - `tests/` - pytest tests
 
 ## Important implementation notes / gotchas
 
 - `pyproject.toml` uses `package = false`. Run via `uv run python main.py`.
-- Avoid PowerShell `Out-File -Encoding utf8` for source files (adds BOM; TOML tooling breaks). Prefer Python writes / UTF-8 no BOM.
-- `storage/markdown_storage.py` uses a simple frontmatter parser (no PyYAML). It preserves unknown sections after `# Original Content` by splitting on a `---` line followed by a heading.
-- Captured Markdown may contain `#` headings; parser must not cut content on them (fixed).
-- Text/clipboard/file text capture normalizes line endings to `\n`.
+- Avoid PowerShell `Out-File`/`Set-Content -Encoding utf8` for source files (can add BOM). Use `write` tool or Python UTF-8 writes.
 - Organisation is approval-gated: `suggest_for_items()` does not move; only `apply_approved()` moves.
-- Move safety: target note written first, DB transaction committed, then source inbox file removed. On DB failure target is rolled back. This avoids data loss (worst case duplicate).
-- Binary attachment files remain in `Attachments/` when the reference note is organised (original preserved).
-- Category schema migration adds `keywords` column for existing DBs; defaults are seeded only when no main categories exist.
+- Move safety: target note written first, DB transaction committed, then source inbox file removed; target rolled back on DB failure.
+- Global hotkey is best-effort (may conflict with another app). Failure is surfaced in UI; clipboard capture remains available in-app.
+- Startup uses HKCU Run command; dev mode points to python/pythonw + `main.py` path. Packaged mode should use frozen executable path.
+- `capture_clipboard_from_background()` is the shared path for tray/hotkey clipboard capture.
 
 ## Next phases (per plan)
-
-### Phase 3 - Desktop Convenience
-- System tray.
-- Clipboard capture shortcut (global, optional/configurable).
-- Notifications.
-- Startup option.
-- Configurable settings.
 
 ### Phase 4 - Intelligent Organisation
 - Local embedding support.
@@ -133,14 +129,13 @@ uv run pytest -q
 - Configuration persistence.
 - First-launch setup.
 
-## Recommended next implementation (Phase 3)
+## Recommended next implementation (Phase 4)
 
-1. Add system tray icon/menu (show/hide, capture clipboard, quit).
-2. Add optional global hotkey for clipboard capture (Windows-compatible mechanism; no AutoHotkey). Make configurable and safe to disable.
-3. Add notifications (tray/toast-style within Qt) for capture success/failure.
-4. Add startup option (Windows registry/user startup setting) behind an explicit setting.
-5. Expand Settings UI for these options; persist in config.
-6. Add tests for config/settings logic; smoke-test tray/hotkey paths where feasible.
+1. Define an AI/provider interface (local model / remote API) with no cloud requirement by default.
+2. Add local embedding backend abstraction (optional) and semantic similarity scorer that can replace/augment TF-IDF.
+3. Add summary/tag extraction interface (pluggable; can start with local/Ollama or disabled stub).
+4. Keep review/approval flow and original-content preservation unchanged.
+5. Add tests with fake providers (no network/model dependency in CI).
 
 ## Constraints to preserve
 

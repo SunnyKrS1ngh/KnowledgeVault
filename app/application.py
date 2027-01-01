@@ -66,5 +66,9 @@ def create_application(argv: list[str] | None = None) -> tuple[QApplication, Mai
 
 def run(argv: list[str] | None = None) -> int:
     app, window = create_application(argv)
-    window.show()
+    if window.config.start_minimized and window.config.minimize_to_tray:
+        # Start hidden; tray icon provides access.
+        window.hide()
+    else:
+        window.show()
     return app.exec()

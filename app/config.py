@@ -37,6 +37,11 @@ def _config_dir() -> Path:
 @dataclass
 class AppConfig:
     data_dir: str
+    minimize_to_tray: bool = True
+    start_minimized: bool = False
+    launch_at_startup: bool = False
+    global_hotkey_enabled: bool = False
+    global_hotkey: str = "Ctrl+Shift+K"
 
     @classmethod
     def default(cls) -> "AppConfig":
@@ -67,10 +72,20 @@ class ConfigManager:
             cfg = AppConfig.default()
             self.save(cfg)
             return cfg
-        data_dir = raw.get("data_dir")
+
+        defaults = AppConfig.default()
+        data_dir = raw.get("data_dir", defaults.data_dir)
         if not isinstance(data_dir, str) or not data_dir.strip():
-            data_dir = str(_default_data_dir())
-        cfg = AppConfig(data_dir=data_dir)
+            data_dir = defaults.data_dir
+
+        cfg = AppConfig(
+            data_dir=data_dir,
+            minimize_to_tray=bool(raw.get("minimize_to_tray", defaults.minimize_to_tray)),
+            start_minimized=bool(raw.get("start_minimized", defaults.start_minimized)),
+            launch_at_startup=bool(raw.get("launch_at_startup", defaults.launch_at_startup)),
+            global_hotkey_enabled=bool(raw.get("global_hotkey_enabled", defaults.global_hotkey_enabled)),
+            global_hotkey=str(raw.get("global_hotkey", defaults.global_hotkey) or defaults.global_hotkey),
+        )
         # Ensure any new keys are persisted.
         self.save(cfg)
         return cfg
@@ -82,7 +97,13 @@ class ConfigManager:
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.config_path)
 
-    def update_data_dir(self, new_dir: str) -> AppConfig:
-        cfg = AppConfig(data_dir=new_dir)
+    def update(self, **changes: Any) -> AppConfig:
+        cfg = self.load()
+        for key, value in changes.items():
+            if hasattr(cfg, key):
+                setattr(cfg, key, value)
         self.save(cfg)
         return cfg
+
+    def update_data_dir(self, new_dir: str) -> AppConfig:
+        return self.update(data_dir=new_dir)
