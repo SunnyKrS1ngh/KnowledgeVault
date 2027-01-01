@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -22,12 +22,15 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStatusBar,
     QStyle,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -50,39 +53,240 @@ from ui.organisation_view import OrganisationDialog
 
 log = get_logger()
 
+# Consistent light-theme palette applied explicitly so OS dark mode cannot make
+# text invisible on white backgrounds.
+PAGE_BG = "#f5f8fb"
+CARD_BG = "#ffffff"
+BORDER = "#d9e2ec"
+TEXT = "#1f2d3a"
+MUTED = "#5f6f7f"
+HEADER_BG = "#eef3f8"
+ALT_BG = "#f8fafc"
+SELECTED_BG = "#dbe9f6"
 
-class PlaceholderListView(QWidget):
-    """Simple read-only list view used for Knowledge Base / Recently Organised."""
+LIST_VIEW_STYLE = f"""
+QWidget {{ background: {PAGE_BG}; color: {TEXT}; }}
+QTreeWidget, QTableWidget {{
+    background: {CARD_BG};
+    color: {TEXT};
+    alternate-background-color: {ALT_BG};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 6px;
+    font-size: 13px;
+    outline: none;
+}}
+QTreeWidget::item, QTableWidget::item {{
+    color: {TEXT};
+    padding: 6px 8px;
+    border-bottom: 1px solid #eef2f6;
+}}
+QTreeWidget::item:alternate, QTableWidget::item:alternate {{
+    background: {ALT_BG};
+}}
+QTreeWidget::item:selected, QTableWidget::item:selected {{
+    background: {SELECTED_BG};
+    color: {TEXT};
+}}
+QHeaderView::section {{
+    background: {HEADER_BG};
+    color: {TEXT};
+    font-weight: 600;
+    font-size: 13px;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 1px solid {BORDER};
+}}
+QPushButton {{
+    color: {TEXT}; background: {CARD_BG};
+    border: 1px solid #cbd6e2; border-radius: 5px;
+    padding: 5px 10px; font-size: 12px;
+}}
+QPushButton:hover {{ background: {HEADER_BG}; }}
+"""
 
-    def __init__(self, title: str, description: str, parent: Optional[QWidget] = None) -> None:
+SETTINGS_STYLE = f"""
+QWidget {{ background: {PAGE_BG}; color: {TEXT}; }}
+QScrollArea {{ background: {PAGE_BG}; border: none; }}
+QFrame {{ background: {CARD_BG}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 8px; }}
+QLabel {{ color: {TEXT}; font-size: 13px; }}
+QCheckBox {{ color: {TEXT}; font-size: 13px; spacing: 8px; padding: 2px 0; }}
+QLineEdit {{
+    color: {TEXT}; background: {CARD_BG};
+    border: 1px solid #cbd6e2; border-radius: 5px;
+    padding: 6px 8px; font-size: 13px;
+}}
+QLineEdit:focus {{ border-color: #2f80ed; }}
+QPushButton {{
+    color: {TEXT}; background: {CARD_BG};
+    border: 1px solid #cbd6e2; border-radius: 5px;
+    padding: 7px 14px; font-size: 13px;
+}}
+QPushButton:hover {{ background: {HEADER_BG}; border-color: #9fb3c8; }}
+"""
+
+
+class KnowledgeBaseView(QWidget):
+    """Tree view of organised knowledge items (Category -> Topic -> Items)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self.setStyleSheet(LIST_VIEW_STYLE)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
 
-        t = QLabel(title)
-        t.setStyleSheet("font-size: 22px; font-weight: 700;")
-        d = QLabel(description)
-        d.setStyleSheet("color: #5f6f7f;")
-        d.setWordWrap(True)
-        layout.addWidget(t)
-        layout.addWidget(d)
+        title = QLabel("Knowledge Base")
+        title.setStyleSheet(f"font-size: 24px; font-weight: 700; color: {TEXT};")
+        layout.addWidget(title)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Title", "Type", "Status", "Location"])
+        desc = QLabel(
+            "Browse organised notes by category and topic. Items are stored as Markdown files in your local knowledge folder."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {MUTED}; font-size: 13px;")
+        layout.addWidget(desc)
+
+        header_row = QHBoxLayout()
+        header_row.setSpacing(8)
+        self.summary_label = QLabel("0 items")
+        self.summary_label.setStyleSheet(f"color: {MUTED}; font-size: 13px; font-weight: 600;")
+        header_row.addWidget(self.summary_label)
+        header_row.addStretch(1)
+        expand_btn = QPushButton("Expand All")
+        collapse_btn = QPushButton("Collapse All")
+        expand_btn.clicked.connect(lambda: self.tree.expandAll())
+        collapse_btn.clicked.connect(lambda: self.tree.collapseAll())
+        header_row.addWidget(expand_btn)
+        header_row.addWidget(collapse_btn)
+        layout.addLayout(header_row)
+
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Name", "Type", "Captured", "Location"])
+        self.tree.setRootIsDecorated(True)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setIndentation(24)
+        self.tree.setAnimated(True)
+        self.tree.setAllColumnsShowFocus(True)
+        header = self.tree.header()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.tree, 1)
+
+        self.empty_label = QLabel("No organised items yet. Organise inbox items to build your knowledge base.")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setStyleSheet(f"color: {MUTED}; padding: 18px; font-size: 13px;")
+        layout.addWidget(self.empty_label)
+
+    def set_items(self, items: list[Item]) -> None:
+        self.tree.clear()
+        grouped: dict[str, dict[str, list[Item]]] = {}
+
+        for item in items:
+            category, topic = self._extract_category_topic(item)
+            grouped.setdefault(category, {}).setdefault(topic, []).append(item)
+
+        for category_name in sorted(grouped.keys(), key=str.lower):
+            topics = grouped[category_name]
+            cat_count = sum(len(v) for v in topics.values())
+            cat_item = QTreeWidgetItem([f"{category_name} ({cat_count})", "", "", ""])
+            cat_item.setFirstColumnSpanned(False)
+            font = cat_item.font(0)
+            font.setBold(True)
+            cat_item.setFont(0, font)
+            cat_item.setForeground(0, QBrush(QColor("#1f4e79")))
+            self.tree.addTopLevelItem(cat_item)
+
+            for topic_name in sorted(topics.keys(), key=str.lower):
+                topic_items = topics[topic_name]
+                topic_node = QTreeWidgetItem([f"{topic_name} ({len(topic_items)})", "", "", ""])
+                topic_font = topic_node.font(0)
+                topic_font.setBold(True)
+                topic_node.setFont(0, topic_font)
+                topic_node.setForeground(0, QBrush(QColor("#2b5c8f")))
+                cat_item.addChild(topic_node)
+
+                for it in topic_items:
+                    location = it.knowledge_path or ""
+                    captured = self._format_dt(it.created_at)
+                    leaf = QTreeWidgetItem([it.title, it.content_type, captured, location])
+                    leaf.setToolTip(0, it.title)
+                    leaf.setToolTip(3, location)
+                    topic_node.addChild(leaf)
+
+                topic_node.setExpanded(True)
+            cat_item.setExpanded(True)
+
+        self.summary_label.setText(f"{len(items)} organised item{'s' if len(items) != 1 else ''}")
+        self.empty_label.setVisible(len(items) == 0)
+        self.tree.setVisible(len(items) > 0)
+
+    def _extract_category_topic(self, item: Item) -> tuple[str, str]:
+        # Prefer path structure: .../Knowledge/<Category>/<Topic>/<file>
+        path_str = (item.knowledge_path or "").replace("\\", "/")
+        parts = [p for p in path_str.split("/") if p]
+        if "Knowledge" in parts:
+            idx = parts.index("Knowledge")
+            if idx + 2 < len(parts):
+                return parts[idx + 1], parts[idx + 2]
+            if idx + 1 < len(parts):
+                return parts[idx + 1], "Other"
+        return "Uncategorized", "Other"
+
+    @staticmethod
+    def _format_dt(value: str) -> str:
+        if "T" in value:
+            date_part, time_part = value.split("T", 1)
+            time_part = time_part.split("+", 1)[0].split("-", 1)[0]
+            return f"{date_part} {time_part[:5]}"
+        return value
+
+
+class RecentItemsView(QWidget):
+    """Readable list of recently organised items."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(LIST_VIEW_STYLE)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
+
+        title = QLabel("Recently Organised")
+        title.setStyleSheet(f"font-size: 24px; font-weight: 700; color: {TEXT};")
+        layout.addWidget(title)
+
+        desc = QLabel("Recently organised items, newest first. Use Knowledge Base for the full category tree.")
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {MUTED}; font-size: 13px;")
+        layout.addWidget(desc)
+
+        self.summary_label = QLabel("0 items")
+        self.summary_label.setStyleSheet(f"color: {MUTED}; font-size: 13px; font-weight: 600;")
+        layout.addWidget(self.summary_label)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Title", "Category", "Topic", "Type", "Location"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.setShowGrid(False)
         layout.addWidget(self.table, 1)
 
-        self.empty_label = QLabel("No items yet.")
+        self.empty_label = QLabel("No organised items yet.")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setStyleSheet("color: #6b7c8d; padding: 12px;")
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setStyleSheet(f"color: {MUTED}; padding: 18px; font-size: 13px;")
         layout.addWidget(self.empty_label)
 
     def set_items(self, items: list[Item]) -> None:
@@ -90,12 +294,30 @@ class PlaceholderListView(QWidget):
         for item in items:
             row = self.table.rowCount()
             self.table.insertRow(row)
+            category, topic = self._extract_category_topic(item)
             self.table.setItem(row, 0, QTableWidgetItem(item.title))
-            self.table.setItem(row, 1, QTableWidgetItem(item.content_type))
-            self.table.setItem(row, 2, QTableWidgetItem(item.status))
+            self.table.setItem(row, 1, QTableWidgetItem(category))
+            self.table.setItem(row, 2, QTableWidgetItem(topic))
+            self.table.setItem(row, 3, QTableWidgetItem(item.content_type))
             location = item.knowledge_path or item.inbox_path or ""
-            self.table.setItem(row, 3, QTableWidgetItem(location))
+            loc_item = QTableWidgetItem(location)
+            loc_item.setToolTip(location)
+            self.table.setItem(row, 4, loc_item)
+        self.summary_label.setText(f"{len(items)} item{'s' if len(items) != 1 else ''}")
         self.empty_label.setVisible(len(items) == 0)
+        self.table.setVisible(len(items) > 0)
+
+    @staticmethod
+    def _extract_category_topic(item: Item) -> tuple[str, str]:
+        path_str = (item.knowledge_path or "").replace("\\", "/")
+        parts = [p for p in path_str.split("/") if p]
+        if "Knowledge" in parts:
+            idx = parts.index("Knowledge")
+            if idx + 2 < len(parts):
+                return parts[idx + 1], parts[idx + 2]
+            if idx + 1 < len(parts):
+                return parts[idx + 1], "Other"
+        return "Uncategorized", "Other"
 
 
 class SettingsView(QWidget):
@@ -110,27 +332,42 @@ class SettingsView(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
+        self.setStyleSheet(SETTINGS_STYLE)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setObjectName("SettingsScrollArea")
+        content = QWidget()
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(18)
 
         title = QLabel("Settings")
-        title.setStyleSheet("font-size: 22px; font-weight: 700;")
+        title.setStyleSheet(f"font-size: 24px; font-weight: 700; color: {TEXT};")
         layout.addWidget(title)
 
         desc = QLabel(
             "Configure storage and desktop behavior. Most settings apply immediately; data directory changes require restart."
         )
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: #5f6f7f;")
+        desc.setStyleSheet(f"color: {MUTED}; font-size: 13px;")
         layout.addWidget(desc)
 
         # Data dir box
         box = QFrame()
         box.setFrameShape(QFrame.Shape.StyledPanel)
         form = QVBoxLayout(box)
-        form.setSpacing(8)
+        form.setContentsMargins(16, 16, 16, 16)
+        form.setSpacing(10)
 
+        section = QLabel("Storage")
+        section.setStyleSheet("font-size: 15px; font-weight: 600; color: #1f2d3a;")
+        form.addWidget(section)
         form.addWidget(QLabel("Data directory:"))
         row = QHBoxLayout()
         self.data_dir_edit = QLineEdit(self._config.data_dir)
@@ -157,8 +394,11 @@ class SettingsView(QWidget):
         behavior = QFrame()
         behavior.setFrameShape(QFrame.Shape.StyledPanel)
         b = QVBoxLayout(behavior)
-        b.setSpacing(8)
-        b.addWidget(QLabel("Desktop behavior:"))
+        b.setContentsMargins(16, 16, 16, 16)
+        b.setSpacing(10)
+        sec = QLabel("Desktop behavior")
+        sec.setStyleSheet("font-size: 15px; font-weight: 600; color: #1f2d3a;")
+        b.addWidget(sec)
 
         self.minimize_to_tray_cb = QCheckBox("Minimize to system tray when window is closed")
         self.minimize_to_tray_cb.setChecked(self._config.minimize_to_tray)
@@ -178,8 +418,11 @@ class SettingsView(QWidget):
         hotkey_box = QFrame()
         hotkey_box.setFrameShape(QFrame.Shape.StyledPanel)
         h = QVBoxLayout(hotkey_box)
-        h.setSpacing(8)
-        h.addWidget(QLabel("Global clipboard capture shortcut (Windows):"))
+        h.setContentsMargins(16, 16, 16, 16)
+        h.setSpacing(10)
+        sec = QLabel("Global clipboard capture shortcut (Windows)")
+        sec.setStyleSheet("font-size: 15px; font-weight: 600; color: #1f2d3a;")
+        h.addWidget(sec)
 
         self.hotkey_enabled_cb = QCheckBox("Enable global hotkey")
         self.hotkey_enabled_cb.setChecked(self._config.global_hotkey_enabled)
@@ -192,7 +435,10 @@ class SettingsView(QWidget):
         hotkey_row.addWidget(self.hotkey_edit, 1)
         h.addLayout(hotkey_row)
 
-        h.addWidget(QLabel("When pressed, KnowledgeDrop captures current clipboard text into the Inbox and shows a notification."))
+        hint = QLabel("When pressed, KnowledgeDrop captures current clipboard text into the Inbox and shows a notification.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #5f6f7f; margin-top: 4px;")
+        h.addWidget(hint)
 
         apply_row = QHBoxLayout()
         apply_row.addStretch(1)
@@ -207,8 +453,11 @@ class SettingsView(QWidget):
         ai_box = QFrame()
         ai_box.setFrameShape(QFrame.Shape.StyledPanel)
         ai = QVBoxLayout(ai_box)
-        ai.setSpacing(8)
-        ai.addWidget(QLabel("Local AI (optional, Phase 4):"))
+        ai.setContentsMargins(16, 16, 16, 16)
+        ai.setSpacing(10)
+        sec = QLabel("Local AI (optional, Phase 4)")
+        sec.setStyleSheet("font-size: 15px; font-weight: 600; color: #1f2d3a;")
+        ai.addWidget(sec)
         self.ai_enabled_cb = QCheckBox("Enable local AI features (Ollama)")
         self.ai_enabled_cb.setChecked(self._config.ai_enabled)
         ai.addWidget(self.ai_enabled_cb)
@@ -218,27 +467,41 @@ class SettingsView(QWidget):
         ai.addWidget(QLabel("Ollama model (generation):"))
         self.ollama_model_edit = QLineEdit(self._config.ollama_model)
         ai.addWidget(self.ollama_model_edit)
-        ai.addWidget(QLabel("No cloud API required. If Ollama is not running, AI actions will show a friendly error."))
+        ai_hint = QLabel("No cloud API required. If Ollama is not running, AI actions will show a friendly error.")
+        ai_hint.setWordWrap(True)
+        ai_hint.setStyleSheet("color: #5f6f7f;")
+        ai.addWidget(ai_hint)
         layout.addWidget(ai_box)
 
         # Categories box
         cat_box = QFrame()
         cat_box.setFrameShape(QFrame.Shape.StyledPanel)
         cat_layout = QHBoxLayout(cat_box)
-        cat_layout.addWidget(QLabel("Categories and topics are used for Phase 2 organisation suggestions."))
-        cat_layout.addStretch(1)
+        cat_layout.setContentsMargins(16, 16, 16, 16)
+        cat_layout.setSpacing(12)
+        cat_label = QLabel("Categories and topics")
+        cat_label.setStyleSheet("font-size: 15px; font-weight: 600; color: #1f2d3a;")
+        cat_text = QVBoxLayout()
+        cat_text.setSpacing(4)
+        cat_text.addWidget(cat_label)
+        cat_desc = QLabel("Manage categories/topics used by organisation suggestions.")
+        cat_desc.setStyleSheet("color: #5f6f7f;")
+        cat_desc.setWordWrap(True)
+        cat_text.addWidget(cat_desc)
+        cat_layout.addLayout(cat_text, 1)
         manage_btn = QPushButton("Manage Categories...")
         manage_btn.clicked.connect(self.manage_categories_requested.emit)
-        cat_layout.addWidget(manage_btn)
+        cat_layout.addWidget(manage_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(cat_box)
 
         note = QLabel(
             "Notes:\n"
-            "• The global hotkey is optional and can be disabled if it conflicts with another app.\n"
-            "• Original captured content is preserved in Markdown files inside the data directory."
+            "- The global hotkey is optional and can be disabled if it conflicts with another app.\n"
+            "- Original captured content is preserved in Markdown files inside the data directory.\n"
+            "- Knowledge Base shows your organised items as a category/topic tree."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #5f6f7f; padding-top: 8px;")
+        note.setStyleSheet("color: #5f6f7f; font-size: 13px; padding: 10px 4px;")
         layout.addWidget(note)
         layout.addStretch(1)
 
@@ -366,14 +629,8 @@ class MainWindow(QMainWindow):
         # Pages
         self.stack = QStackedWidget()
         self.inbox_view = InboxView()
-        self.knowledge_view = PlaceholderListView(
-            "Knowledge Base",
-            "Organised items will appear here in Phase 2. This view confirms your data is stored locally and remains accessible.",
-        )
-        self.recent_view = PlaceholderListView(
-            "Recently Organised",
-            "Items moved by the organisation workflow will appear here in a future phase.",
-        )
+        self.knowledge_view = KnowledgeBaseView()
+        self.recent_view = RecentItemsView()
         self.settings_view = SettingsView(self.config, self.config_manager.config_path)
 
         self.stack.addWidget(self.inbox_view)
@@ -444,7 +701,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Failed to load knowledge items: {e}")
 
     def refresh_recent(self) -> None:
-        # Phase 2 will populate organised items; for now show organised items as "recent".
         try:
             items = self.repo.list_by_status(STATUS_ORGANISED)
             self.recent_view.set_items(items[:50])

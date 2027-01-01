@@ -44,6 +44,14 @@ Phase 1-4 are implemented (Phase 4 is pragmatic/local-first; some AI features re
 - **New topic suggestions:** heuristic suggestion on low-confidence/fallback; shown in review reason; never auto-created.
 - **Local embedding support / semantic matching foundation:** `OllamaProvider.embed()` and `classification/semantic_classifier.py` (`EmbeddingSemanticMatcher`) added as modular local embedding support. Default classifier still uses TF-IDF; semantic matcher is available for optional/future wiring.
 
+### UI polish (after Phase 4)
+- Knowledge Base is now a hierarchical tree (`Category -> Topic -> Item`) with counts, spacing, and readable columns; replaces the old flat table.
+- Recently Organised shows readable rows (Title, Category, Topic, Type, Location) with padded cards and row height.
+- Settings has separated card-style sections with margins/spacing, wrapped helper text, fixed mojibake bullets in the Notes section, and a scroll area so controls are never squished on smaller windows.
+- All three views use explicit light-theme foreground+background styles (theme-independent), fixing invisible white-on-white text under Windows dark mode (text only appeared when selected).
+- Category management remains in **Settings → Manage Categories...** (no classifier changes in this pass).
+- Visual verification tooling: offscreen Qt screenshots + pixel/contrast/geometry inspection under both light and dark palettes (`C:\Users\prior\AppData\Local\Temp\opencode\ui_inspect.py`, `ui_pixels.py`, `ui_geometry.py`).
+
 ## Verified
 
 - `uv run pytest -q` => **18 passed**
@@ -51,7 +59,7 @@ Phase 1-4 are implemented (Phase 4 is pragmatic/local-first; some AI features re
   - `tests/test_phase2_organisation.py`
   - `tests/test_phase3_settings.py`
   - `tests/test_phase4_ai.py`
-- Offscreen Qt smoke checks passed for Phase 1-3 flows.
+- Offscreen Qt smoke checks passed for Phase 1-4 flows and the Knowledge Base tree / Recently Organised / Settings UI pass (isolated temp data dir).
 - No browser/server modules.
 
 **Not fully automated:** real Ollama model calls, Windows global hotkey registration, and HKCU startup registry side effects (OS/external dependency).
