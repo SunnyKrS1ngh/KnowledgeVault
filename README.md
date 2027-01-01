@@ -2,6 +2,10 @@
 
 KnowledgeDrop is a local-first Windows desktop application (PySide6) for capturing information into an inbox, reviewing it, and organising it into a Markdown knowledge base. No browser, no local server, no cloud dependency.
 
+I read a lot of tech blogs and books and in a couple of days I forget them 'cause since I have read a lot of things I will probably not remember it later. So, I have built a knowledge vault kind of thing where you can dump any knowledge (text paragraph, pdf, docx...) and it will automatically categorize them into your custom categories which you can review later so whatever you have learnt is not lost, consider it like your second brain. Everything here stays local and private, the app just creates folders and subfolders on basis of your custom categories. I couldn't find any such apps online, whatever I found were filled with bloatware and malware so, I made my own.
+
+PS: I hope you find it useful. If you want to make any modifications, feel free to clone it, the instructions to setup are mentioned below.
+
 ## Features
 
 - **Capture:** drag-and-drop files, import dialog, clipboard paste, text notes (`txt`, `md`, PDF, images, other files). Original content and attachments are preserved.
