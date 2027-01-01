@@ -13,7 +13,7 @@ KnowledgeDrop is a local-first Windows desktop app (PySide6) for capturing infor
 
 ## Current status
 
-Phase 1-4 are implemented (Phase 4 is pragmatic/local-first; some AI features require local Ollama). Phase 5 not started.
+All 5 planned phases are implemented (Phase 4 is pragmatic/local-first; some AI features require local Ollama).
 
 ### Phase 1 (done)
 - PySide6 desktop app (`uv run python main.py`), no server.
@@ -52,13 +52,23 @@ Phase 1-4 are implemented (Phase 4 is pragmatic/local-first; some AI features re
 - Category management remains in **Settings → Manage Categories...** (no classifier changes in this pass).
 - Visual verification tooling: offscreen Qt screenshots + pixel/contrast/geometry inspection under both light and dark palettes (`C:\Users\prior\AppData\Local\Temp\opencode\ui_inspect.py`, `ui_pixels.py`, `ui_geometry.py`).
 
+### Phase 5 (done)
+- `resources/icons/knowledgedrop.ico` + `.png`: generated via `scripts/generate_icon.py` (Pillow, only needed to regenerate), embedded in the exe and used for window + tray icon via `app/resources.py` (handles PyInstaller `_MEIPASS`).
+- `ui/first_run_dialog.py`: one-time welcome/setup dialog when no config exists; picks data dir and desktop options; existing configs are unaffected.
+- `KnowledgeDrop.spec` + `scripts/build_windows.py`: single-file windowed PyInstaller build, packs `dist/KnowledgeDrop-Portable.zip` (~46 MB) with `README.txt`; no Python install needed.
+- `app/self_test.py` + `--self-test` CLI: boots the app offscreen with isolated temp config/data, verifies config persistence, bundled icon and window creation; used by the build script to validate the packaged exe.
+- `pyproject.toml` `build` extra (`pyinstaller>=6.0`); `README.md` updated for all phases + packaging.
+
 ## Verified
 
-- `uv run pytest -q` => **18 passed**
+- `uv run pytest -q` => **21 passed**
   - `tests/test_phase1_storage.py`
   - `tests/test_phase2_organisation.py`
   - `tests/test_phase3_settings.py`
   - `tests/test_phase4_ai.py`
+  - `tests/test_phase5_packaging.py`
+- Packaged build verified: `uv run python scripts/build_windows.py` built `dist/KnowledgeDrop.exe` and `dist/KnowledgeDrop-Portable.zip`, and `dist/KnowledgeDrop.exe --self-test` passed with isolated `APPDATA`.
+- First-run dialog offscreen smoke test passed (config written to chosen data dir, app started cleanly).
 - Offscreen Qt smoke checks passed for Phase 1-4 flows and the Knowledge Base tree / Recently Organised / Settings UI pass (isolated temp data dir).
 - No browser/server modules.
 
@@ -72,6 +82,13 @@ uv run python main.py
 uv run pytest -q
 ```
 
+## How to build the portable Windows exe
+
+```powershell
+uv run python scripts/build_windows.py
+# output: dist/KnowledgeDrop.exe and dist/KnowledgeDrop-Portable.zip
+```
+
 ## Data/config paths
 
 - Config: `%APPDATA%\KnowledgeDrop\config.json`
@@ -80,8 +97,11 @@ uv run pytest -q
 
 ## Key code map
 
-- `app/` bootstrap/config/constants
-- `ui/` main window, inbox, preview, organisation, category manager
+- `app/` bootstrap/config/constants/resources/self_test
+- `ui/` main window, inbox, preview, organisation, category manager, first-run dialog
+- `scripts/` build_windows.py, generate_icon.py
+- `resources/icons/` application icon (ico + png)
+- `KnowledgeDrop.spec` PyInstaller spec
 - `capture/file_capture.py` capture/update/delete orchestration
 - `classification/` heuristic classifier + semantic matcher foundation
 - `organisation/organiser.py` approval-gated organisation
@@ -97,13 +117,11 @@ uv run pytest -q
 - AI features are optional and local-first (Ollama). If unavailable, UI shows friendly errors.
 - Embedding semantic matcher exists but is not the default path yet; TF-IDF remains default offline matcher.
 
-## Next phase (Phase 5 per plan)
+## Next (beyond plan)
 
-- PyInstaller Windows packaging.
-- App icon.
-- Installer or portable distribution.
-- Configuration persistence (already present; verify in packaged mode).
-- First-launch setup.
+- Optional full installer (NSIS/Inno Setup) if desired; portable zip currently satisfies the plan.
+- Wire `EmbeddingSemanticMatcher` into the default classifier path with `nomic-embed-text` on local Ollama (on hold per user).
+- Code signing for distribution if needed.
 
 ## Constraints to preserve
 

@@ -9,6 +9,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+if "--self-test" in sys.argv:
+    from app.self_test import run_self_test  # noqa: E402
+
+    raise SystemExit(run_self_test())
+
 from app.application import run  # noqa: E402
 
 

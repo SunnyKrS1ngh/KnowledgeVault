@@ -1,36 +1,44 @@
 # KnowledgeDrop
 
-KnowledgeDrop is a local-first Windows desktop application for capturing information into an inbox, reviewing it, and (in later phases) organising it into a Markdown knowledge base.
+KnowledgeDrop is a local-first Windows desktop application (PySide6) for capturing information into an inbox, reviewing it, and organising it into a Markdown knowledge base. No browser, no local server, no cloud dependency.
 
-## Phase 1 (current)
+## Features
 
-Phase 1 implements the functional desktop inbox:
-
-- Native PySide6 desktop UI (no browser, no local server)
-- Drag-and-drop file capture
-- Text capture dialog
-- Clipboard paste capture
-- SQLite metadata storage
-- Markdown inbox notes with preserved original content
-- Item preview/edit/delete
-- Persistent local storage across restarts
-
-## Requirements
-
-- Python 3.10+ (3.11+ recommended by the project plan)
-- `uv` for dependency/environment management
+- **Capture:** drag-and-drop files, import dialog, clipboard paste, text notes (`txt`, `md`, PDF, images, other files). Original content and attachments are preserved.
+- **Storage:** SQLite metadata/index + Markdown notes with frontmatter in a configurable local folder.
+- **Organisation:** DB-backed categories/topics, hybrid keyword/TF-IDF classifier, and an approval-gated review dialog (no silent moves).
+- **Desktop convenience:** system tray, minimize-to-tray, optional Windows global clipboard hotkey, optional sign-in startup, configurable settings.
+- **Optional local AI:** pluggable provider interface with local Ollama support for summaries/tag suggestions, offline related-note suggestions, and embedding-based semantic matching foundation. No cloud API required.
+- **First-launch setup:** choose your data folder and desktop options on first run.
+- **Portable Windows build:** single-file PyInstaller executable with an application icon; no Python installation needed.
 
 ## Run (development)
 
+Requires Python 3.10+ and `uv`.
+
 ```powershell
-uv sync
+uv sync --extra dev
 uv run python main.py
+uv run pytest -q
 ```
 
-## Run tests
+## Build portable Windows executable
 
 ```powershell
-uv run pytest -q
+uv run python scripts/build_windows.py
+```
+
+This produces:
+
+- `dist/KnowledgeDrop.exe` — standalone windowed executable (bundles Python + PySide6 + icon)
+- `dist/KnowledgeDrop-Portable.zip` — executable plus `README.txt`, ready to copy anywhere
+
+The build script automatically runs `dist/KnowledgeDrop.exe --self-test` with an isolated temp environment to verify startup, config persistence, and bundled resources.
+
+To regenerate the icon source (requires Pillow, only needed when changing the icon):
+
+```powershell
+uv run --with pillow python scripts/generate_icon.py
 ```
 
 ## Data storage
@@ -44,7 +52,7 @@ Layout:
 ```text
 KnowledgeDrop/
   Inbox/
-  Knowledge/
+  Knowledge/<Category>/<Topic>/
   Attachments/
     PDFs/
     Images/
@@ -53,10 +61,11 @@ KnowledgeDrop/
   logs/
 ```
 
-The data directory is configurable in **Settings**. The config file is stored in `%APPDATA%\KnowledgeDrop\config.json`.
+Settings are persisted in `%APPDATA%\KnowledgeDrop\config.json` (independent of where the executable lives), so you can move `KnowledgeDrop.exe` without losing configuration or notes.
 
 ## Notes
 
-- Original captured content is preserved.
-- Binary files (PDFs/images/other) are copied into `Attachments/` and a Markdown reference note is created in `Inbox/`.
-- Phase 2+ features (classification/organisation, tray shortcut, AI) are intentionally not implemented yet.
+- Original captured content is always preserved; AI summaries are stored in a separate `# AI Summary` section.
+- Binary files are copied into `Attachments/` and a Markdown reference note is created in `Inbox/`.
+- Organisation only moves files after explicit user approval.
+- AI features are optional and local-first (Ollama); if unavailable, the UI shows a friendly error.

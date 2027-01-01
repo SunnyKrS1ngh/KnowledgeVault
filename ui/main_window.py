@@ -711,9 +711,11 @@ class MainWindow(QMainWindow):
     # ---- tray / hotkey / runtime behavior ----
     def _setup_tray(self) -> None:
         self.tray_icon = QSystemTrayIcon(self)
-        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogInfoView)
+        icon = self.windowIcon()
+        if icon.isNull():
+            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogInfoView)
+            self.setWindowIcon(icon)
         self.tray_icon.setIcon(icon)
-        self.setWindowIcon(icon)
         self.tray_icon.setToolTip(APP_NAME)
 
         menu = QMenu(self)
